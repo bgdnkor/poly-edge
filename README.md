@@ -1,8 +1,5 @@
 # poly-edge — Polymarket Arbitrage, Spread & CLOB Imbalance Scanner (CLI + MCP)
 
-
-> **Live Telegram Bot (0-KYC instant alerts & CryptoBot USDT/TON Pro checkout):** [@Mageckindel_bot](https://t.me/Mageckindel_bot)
-
 Zero-dependency Python CLI, **stdio MCP server**, Agent Skill (`SKILL.md`), and **100% client-side Live Browser Dashboard** for scanning **Polymarket** prediction markets in real time.
 
 - **Live Browser Dashboard (no login, no backend):** https://bgdnkor.github.io/poly-edge/
@@ -16,6 +13,7 @@ Zero-dependency Python CLI, **stdio MCP server**, Agent Skill (`SKILL.md`), and 
 3. **Wide-Spread Market-Making Scanner (`spreads`)** — Finds active, liquid markets with wide bid-ask spreads (`>= 2¢`) for limit-order strategies.
 4. **Live Market Scanner (`scan`)** — Ranks active Polymarket markets by 24h volume with keyword search, 24h price change, spread, and CLOB token IDs.
 5. **CLOB Orderbook Imbalance (`book`)** — Fetches live bids/asks from `clob.polymarket.com`, computes top-N USD depth and buy/sell pressure imbalance.
+6. **Hyperliquid Funding-Rate Arbitrage (`hl`)** — Scans live `api.hyperliquid.xyz/info` (`metaAndAssetCtxs`) perpetuals for extreme annualized funding rates, open interest, and 24h volume.
 
 ## Quick Start
 
@@ -37,6 +35,9 @@ python3 poly_edge.py scan --search "Bitcoin" --limit 10
 
 # Inspect live CLOB orderbook imbalance
 python3 poly_edge.py book <YES_TOKEN_ID>
+
+# Scan extreme Hyperliquid funding-rate arbitrage
+python3 poly_edge.py hl --min-oi 100000 --limit 15
 ```
 
 ## MCP Server Configuration (Claude Desktop / Cursor)
@@ -58,6 +59,8 @@ python3 poly_edge.py book <YES_TOKEN_ID>
 - `poly_scan_spreads` — High-volume markets with wide bid-ask spreads
 - `poly_orderbook` — Live CLOB bid/ask depth and buy/sell pressure imbalance
 - `poly_verify_execution` — Live multi-leg CLOB orderbook VWAP & fillability verifier (`EXECUTABLE` vs `PHANTOM_ILLIQUID`)
+- `poly_top_whales` / `poly_whale_trades` — Top Polymarket whales by PnL/Volume and recent trades
+- `poly_hyperliquid_funding` — Live Hyperliquid perpetual funding-rate arbitrage scanner (`APR%`, `OI`, direction)
 
 ## Pro Automation Pack ($29 USDC — Base / Solana, No KYC)
 
