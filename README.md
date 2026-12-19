@@ -9,9 +9,10 @@ Zero-dependency Python CLI, **stdio MCP server**, Agent Skill (`SKILL.md`), and 
 ## Features
 
 1. **Multi-Outcome (`negRisk`) Arbitrage Scanner (`arb`)** — Scans mutually exclusive multi-outcome events where `sum(Yes)` deviates from `$1.00` (detects underpriced baskets `sum < 1.00` and overround `sum > 1.00`).
-2. **Wide-Spread Market-Making Scanner (`spreads`)** — Finds active, liquid markets with wide bid-ask spreads (`>= 2¢`) for limit-order strategies.
-3. **Live Market Scanner (`scan`)** — Ranks active Polymarket markets by 24h volume with keyword search, 24h price change, spread, and CLOB token IDs.
-4. **CLOB Orderbook Imbalance (`book`)** — Fetches live bids/asks from `clob.polymarket.com`, computes top-N USD depth and buy/sell pressure imbalance.
+2. **Live CLOB Execution-Depth Verifier (`verify`)** — Walks real `clob.polymarket.com/book` asks/bids across all legs in parallel to separate **EXECUTABLE** arbitrage (VWAP at 100/500/1,000 shares, bottleneck leg, peak net profit) from **PHANTOM_ILLIQUID** mid-price illusions.
+3. **Wide-Spread Market-Making Scanner (`spreads`)** — Finds active, liquid markets with wide bid-ask spreads (`>= 2¢`) for limit-order strategies.
+4. **Live Market Scanner (`scan`)** — Ranks active Polymarket markets by 24h volume with keyword search, 24h price change, spread, and CLOB token IDs.
+5. **CLOB Orderbook Imbalance (`book`)** — Fetches live bids/asks from `clob.polymarket.com`, computes top-N USD depth and buy/sell pressure imbalance.
 
 ## Quick Start
 
@@ -21,6 +22,9 @@ cd poly-edge
 
 # Scan multi-outcome arbitrage signals
 python3 poly_edge.py arb --min-edge 0.5 --min-vol 5000
+
+# Verify real CLOB orderbook execution depth (VWAP, bottleneck leg, peak net profit)
+python3 poly_edge.py verify presidential-election-winner-2028 --sizes 100,500,1000
 
 # Scan wide spreads on liquid markets
 python3 poly_edge.py spreads --min-spread 0.02 --min-vol 10000
@@ -50,6 +54,7 @@ python3 poly_edge.py book <YES_TOKEN_ID>
 - `poly_scan_arbitrage` — Mutually exclusive `negRisk` events where `sum(Yes) != 1.00`
 - `poly_scan_spreads` — High-volume markets with wide bid-ask spreads
 - `poly_orderbook` — Live CLOB bid/ask depth and buy/sell pressure imbalance
+- `poly_verify_execution` — Live multi-leg CLOB orderbook VWAP & fillability verifier (`EXECUTABLE` vs `PHANTOM_ILLIQUID`)
 
 ## Pro Automation Pack ($29 USDC — Base / Solana, No KYC)
 
