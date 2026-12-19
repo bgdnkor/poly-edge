@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -14,11 +15,13 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 GAMMA_BASE = "https://gamma-api.polymarket.com"
 CLOB_BASE = "https://clob.polymarket.com"
+DATA_API_BASE = "https://data-api.polymarket.com/v2"
 USER_AGENT = f"poly-edge/{__version__}"
+_EVM_ADDR_RE = re.compile(r"^0x[0-9a-fA-F]{40}$")
 
 
 def _http_get_json(url: str, timeout: int = 15) -> Any:
@@ -492,6 +495,64 @@ def analyze_orderbook(book: dict[str, Any], top_n: int = 5) -> dict[str, Any]:
     }
 
 
+def fetch_top_whales(period: str = "WEEK", order_by: str = "PNL", limit: int = 10) -> list[dict[str, Any]]:
+    """Fetch top Polymarket traders by PnL or Volume from public Data API v2."""
+    valid_periods = {"DAY", "WEEK", "MONTH", "ALL"}
+    valid_orders = {"PNL", "VOL"}
+    p = period.upper() if period.upper() in valid_periods else "WEEK"
+    o = order_by.upper() if order_by.upper() in valid_orders else "PNL"
+    lim = max(1, min(int(limit), 25))
+    params = urllib.parse.urlencode({"timePeriod": p, "orderBy": o, "limit": str(lim)})
+    raw = _http_get_json(f"{DATA_API_BASE}/leaderboard?{params}")
+    items = raw.get("data", []) if isinstance(raw, dict) else []
+    out: list[dict[str, Any]] = []
+    for row in items:
+        addr = str(row.get("user_id") or "").strip()
+        if not addr:
+            continue
+        out.append(
+            {
+                "rank": int(row.get("rank") or len(out) + 1),
+                "address": addr,
+                "name": str(row.get("user_name") or addr[:10]),
+                "x_username": str(row.get("x_username") or ""),
+                "pnl_usdc": round(_to_float(row.get("pnl")), 2),
+                "volume_usdc": round(_to_float(row.get("volume")), 2),
+                "verified": bool(row.get("verified")),
+            }
+        )
+    return out
+
+
+def fetch_whale_trades(user_address: str, limit: int = 8) -> list[dict[str, Any]]:
+    """Fetch recent live Polymarket trades for a wallet address via Data API v2."""
+    addr = user_address.strip()
+    if not _EVM_ADDR_RE.match(addr):
+        raise ValueError("Invalid Polymarket wallet address (expected 0x + 40 hex chars)")
+    lim = max(1, min(int(limit), 25))
+    params = urllib.parse.urlencode({"user": addr, "limit": str(lim)})
+    raw = _http_get_json(f"{DATA_API_BASE}/trades?{params}")
+    items = raw.get("data", []) if isinstance(raw, dict) else []
+    out: list[dict[str, Any]] = []
+    for row in items:
+        size = _to_float(row.get("size"))
+        price = _to_float(row.get("price"))
+        out.append(
+            {
+                "side": str(row.get("side") or "BUY").upper(),
+                "outcome": str(row.get("outcome") or ""),
+                "title": str(row.get("title") or row.get("slug") or "Unknown"),
+                "event_slug": str(row.get("event_slug") or row.get("slug") or ""),
+                "shares": round(size, 2),
+                "price": round(price, 4),
+                "notional_usdc": round(size * price, 2),
+                "timestamp": int(row.get("timestamp") or 0),
+                "trader_name": str(row.get("name") or row.get("pseudonym") or addr[:10]),
+            }
+        )
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Minimal Zero-Dependency Stdio MCP Server (JSON-RPC 2.0)
 # ---------------------------------------------------------------------------
@@ -560,6 +621,30 @@ MCP_TOOLS = [
             "required": ["slug"],
         },
     },
+    {
+        "name": "poly_top_whales",
+        "description": "Fetch top Polymarket traders (whales) ranked by PnL or Volume.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "period": {"type": "string", "enum": ["DAY", "WEEK", "MONTH", "ALL"], "default": "WEEK"},
+                "order_by": {"type": "string", "enum": ["PNL", "VOL"], "default": "PNL"},
+                "limit": {"type": "integer", "default": 10, "minimum": 1, "maximum": 25},
+            },
+        },
+    },
+    {
+        "name": "poly_whale_trades",
+        "description": "Fetch recent live Polymarket trades for a whale wallet address.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "address": {"type": "string", "description": "EVM wallet address (0x...)"},
+                "limit": {"type": "integer", "default": 8, "minimum": 1, "maximum": 25},
+            },
+            "required": ["address"],
+        },
+    },
 ]
 
 
@@ -618,6 +703,17 @@ def handle_mcp_request(req: dict[str, Any]) -> dict[str, Any] | None:
                 raw_sizes = args.get("sizes") or [100, 500, 1000]
                 sz_tuple = tuple(max(1, int(x)) for x in raw_sizes)
                 res = verify_negrisk_execution(ev, sizes=sz_tuple)
+            elif name == "poly_top_whales":
+                res = fetch_top_whales(
+                    period=str(args.get("period", "WEEK")),
+                    order_by=str(args.get("order_by", "PNL")),
+                    limit=int(args.get("limit", 10)),
+                )
+            elif name == "poly_whale_trades":
+                res = fetch_whale_trades(
+                    user_address=str(args.get("address", "")),
+                    limit=int(args.get("limit", 8)),
+                )
             else:
                 return {
                     "jsonrpc": "2.0",
@@ -690,6 +786,17 @@ def main(argv: list[str] | None = None) -> int:
     p_ver.add_argument("slug", help="Polymarket event slug (from `poly-edge arb`)")
     p_ver.add_argument("--sizes", default="100,500,1000", help="Comma-separated basket sizes in shares (default 100,500,1000)")
     p_ver.add_argument("--json", action="store_true", help="Output JSON")
+
+    p_whales = sub.add_parser("whales", help="Show top Polymarket whales by PnL or Volume")
+    p_whales.add_argument("--period", default="WEEK", choices=["DAY", "WEEK", "MONTH", "ALL"])
+    p_whales.add_argument("--order-by", default="PNL", choices=["PNL", "VOL"])
+    p_whales.add_argument("--limit", type=int, default=10)
+    p_whales.add_argument("--json", action="store_true", help="Output JSON")
+
+    p_whale = sub.add_parser("whale", help="Inspect live positions for a Polymarket whale address")
+    p_whale.add_argument("address", help="Wallet address (0x...)")
+    p_whale.add_argument("--limit", type=int, default=8)
+    p_whale.add_argument("--json", action="store_true", help="Output JSON")
 
     sub.add_parser("mcp", help="Run as stdio MCP server (Claude Desktop / Cursor / OpenClaw)")
 
@@ -767,8 +874,24 @@ def main(argv: list[str] | None = None) -> int:
                         f"{s['shares']:8d} {s['basket_vwap']:8.4f} {s['net_edge_pct']:+8.2f}% "
                         f"${s['net_profit_usdc']:9.2f} {st:<11} {s['bottleneck_leg']} ({s['bottleneck_shares']:.0f} sh)"
                     )
-    except urllib.error.URLError as exc:
-        print(f"Network error contacting Polymarket API: {exc}", file=sys.stderr)
+        elif args.cmd == "whales":
+            rows = fetch_top_whales(period=args.period, order_by=args.order_by, limit=args.limit)
+            if args.json:
+                print(json.dumps(rows, indent=2))
+            else:
+                print(f"{'#':>2} {'TRADER':<20} {'PNL_USDC':>14} {'VOL_USDC':>14}  ADDRESS")
+                for r in rows:
+                    print(f"{r['rank']:2d} {r['name'][:20]:<20} ${r['pnl_usdc']:13,.2f} ${r['volume_usdc']:13,.2f}  {r['address']}")
+        elif args.cmd == "whale":
+            rows = fetch_whale_trades(args.address, limit=args.limit)
+            if args.json:
+                print(json.dumps(rows, indent=2))
+            else:
+                print(f"{'SIDE':<4} {'NOTIONAL':>10} {'PRICE':>6} {'OUTCOME':<10}  MARKET")
+                for r in rows:
+                    print(f"{r['side']:<4} ${r['notional_usdc']:9,.2f} {r['price']:6.3f} {r['outcome'][:10]:<10}  {r['title'][:54]}")
+    except (urllib.error.URLError, ValueError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
         return 1
     return 0
 
