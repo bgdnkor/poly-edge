@@ -84,7 +84,10 @@
     }
     .badge-green { background: rgba(34,197,94,0.16); color: var(--green); }
     .badge-amber { background: rgba(245,158,11,0.16); color: var(--amber); }
+    .badge-red { background: rgba(239,68,68,0.16); color: var(--red); }
     .badge-blue { background: rgba(56,189,248,0.16); color: var(--accent); }
+    .btn-sm { padding: 4px 10px; font-size: 0.78rem; border-radius: 6px; }
+    .verify-detail { font-size: 0.76rem; color: var(--muted); margin-top: 3px; line-height: 1.35; }
     .status { font-size: 0.85rem; color: var(--muted); margin-bottom: 10px; }
     .pro-card {
       margin-top: 28px; background: linear-gradient(135deg, #101c30 0%, #131c2e 100%);
@@ -150,7 +153,8 @@
     <div class="code-box">
       # Run locally as CLI or stdio MCP server (0 dependencies, Python 3.10+)<br />
       git clone https://github.com/bgdnkor/poly-edge.git &amp;&amp; cd poly-edge<br />
-      python3 poly_edge.py arb --min-edge 0.5 &nbsp;# or: python3 poly_edge.py mcp
+      python3 poly_edge.py arb --min-edge 0.5<br />
+      python3 poly_edge.py verify presidential-election-winner-2028 &nbsp;# live CLOB orderbook VWAP check
     </div>
 
     <section class="pro-card" id="pro">
@@ -213,18 +217,25 @@
 
         if (ev.negRisk && active.length >= 3 && num(ev.volume24hr) >= 5000) {
           let sumYes = 0, count = 0;
+          const tokenIds = [];
           for (const m of active) {
             const p = parseList(m.outcomePrices);
-            if (p.length) { sumYes += num(p[0]); count++; }
+            const t = parseList(m.clobTokenIds);
+            if (p.length) {
+              sumYes += num(p[0]);
+              count++;
+              if (t.length) tokenIds.push(String(t[0]));
+            }
           }
           if (count >= 3) {
             const edge = (1 - sumYes) * 100;
             if (Math.abs(edge) >= 0.5) {
               arb.push({
-                title: ev.title || slug, url, legs: count, sumYes,
+                slug, title: ev.title || slug, url, legs: count, sumYes,
                 edge, absEdge: Math.abs(edge),
                 signal: sumYes < 1 ? "UNDERPRICED" : "OVERROUND",
-                vol24: num(ev.volume24hr), liq: num(ev.liquidity)
+                vol24: num(ev.volume24hr), liq: num(ev.liquidity),
+                tokenIds, verify: null
               });
             }
           }
@@ -259,22 +270,103 @@
       render();
     }
 
+    function simFill(levels, target) {
+      let rem = target, usdc = 0;
+      for (const [p, s] of levels) {
+        if (p <= 0 || s <= 0) continue;
+        const take = Math.min(rem, s);
+        usdc += take * p;
+        rem -= take;
+        if (rem <= 1e-9) { rem = 0; break; }
+      }
+      const filled = target - rem;
+      return { vwap: filled > 0 ? usdc / filled : 0, exhausted: rem > 1e-6 };
+    }
+
+    async function verifyClob(slug) {
+      const row = state.arb.find(r => r.slug === slug);
+      if (!row || !row.tokenIds.length) return;
+      row.verify = { loading: true };
+      render();
+      try {
+        const books = [];
+        const batchSize = 8;
+        for (let i = 0; i < row.tokenIds.length; i += batchSize) {
+          const chunk = row.tokenIds.slice(i, i + batchSize);
+          const res = await Promise.all(chunk.map(tid =>
+            fetch("https://clob.polymarket.com/book?token_id=" + encodeURIComponent(tid))
+              .then(r => r.ok ? r.json() : {}).catch(() => ({}))
+          ));
+          books.push(...res);
+        }
+        const legs = books.map(b => ({
+          asks: (b.asks || []).map(x => [num(x.price), num(x.size)]).sort((a, c) => a[0] - c[0]),
+          bids: (b.bids || []).map(x => [num(x.price), num(x.size)]).sort((a, c) => c[0] - a[0])
+        }));
+        const isBuy = row.sumYes < 1;
+        let topSum = 0, missing = false;
+        for (const l of legs) {
+          const best = isBuy ? (l.asks[0]?.[0] || 0) : (l.bids[0]?.[0] || 0);
+          if (best <= 0) missing = true;
+          topSum += best;
+        }
+        const evalSz = (sh) => {
+          let vSum = 0, exh = missing;
+          for (const l of legs) {
+            const f = simFill(isBuy ? l.asks : l.bids, sh);
+            if (f.exhausted || f.vwap <= 0) exh = true;
+            vSum += f.vwap;
+          }
+          const edge = isBuy ? (1 - vSum) * 100 : (vSum - 1) * 100;
+          return { vSum, edge, profit: exh ? 0 : (edge / 100) * sh, ok: !exh && edge > 0 };
+        };
+        const r100 = evalSz(100), r1000 = evalSz(1000);
+        const topEdge = missing ? -100 : (isBuy ? (1 - topSum) * 100 : (topSum - 1) * 100);
+        row.verify = {
+          loading: false,
+          executable: r100.ok,
+          topEdge,
+          r100,
+          r1000
+        };
+      } catch (e) {
+        row.verify = { loading: false, error: e.message };
+      }
+      render();
+    }
+
     function render() {
       const q = state.query.trim().toLowerCase();
       const head = document.getElementById("tableHead");
       const body = document.getElementById("tableBody");
       if (state.tab === "arb") {
-        head.innerHTML = "<tr><th>Event</th><th class='num'>Legs</th><th class='num'>Sum(Yes)</th><th class='num'>Edge</th><th>Signal</th><th class='num'>24h Vol</th></tr>";
+        head.innerHTML = "<tr><th>Event</th><th class='num'>Legs</th><th class='num'>Mid Sum</th><th class='num'>Mid Edge</th><th>CLOB Execution Check</th><th class='num'>24h Vol</th></tr>";
         const rows = state.arb.filter(r => !q || r.title.toLowerCase().includes(q));
-        body.innerHTML = rows.length ? rows.map(r => `
+        body.innerHTML = rows.length ? rows.map(r => {
+          let clobCell = `<button class="btn btn-sm" type="button" onclick="verifyClob('${esc(r.slug)}')">Verify CLOB</button>`;
+          if (r.verify) {
+            if (r.verify.loading) {
+              clobCell = `<span class="badge badge-blue">Checking ${r.legs} books...</span>`;
+            } else if (r.verify.error) {
+              clobCell = `<span class="badge badge-red">Error</span>`;
+            } else if (r.verify.executable) {
+              clobCell = `<span class="badge badge-green">EXECUTABLE (${r.verify.topEdge >= 0 ? '+' : ''}${r.verify.topEdge.toFixed(2)}% top)</span>` +
+                `<div class="verify-detail">100 sh: +$${r.verify.r100.profit.toFixed(2)} (${r.verify.r100.edge.toFixed(2)}%) &middot; 1k sh: ${r.verify.r1000.ok ? '+$' + r.verify.r1000.profit.toFixed(2) : 'thin'}</div>`;
+            } else {
+              clobCell = `<span class="badge badge-red">PHANTOM (spread/depth)</span>` +
+                `<div class="verify-detail">Top-of-book edge: ${r.verify.topEdge > -99 ? r.verify.topEdge.toFixed(2) + '%' : 'empty side'}</div>`;
+            }
+          }
+          return `
           <tr>
             <td><a class="market-link" href="${r.url}" target="_blank" rel="noopener">${esc(r.title)}</a></td>
             <td class="num">${r.legs}</td>
             <td class="num">$${r.sumYes.toFixed(4)}</td>
             <td class="num" style="color:${r.edge > 0 ? 'var(--green)' : 'var(--amber)'}">${r.edge > 0 ? '+' : ''}${r.edge.toFixed(2)}%</td>
-            <td><span class="badge ${r.edge > 0 ? 'badge-green' : 'badge-amber'}">${r.signal}</span></td>
+            <td>${clobCell}</td>
             <td class="num">${fmtUsd(r.vol24)}</td>
-          </tr>`).join("") : "<tr><td colspan='6' style='color:var(--muted)'>No matching multi-outcome arbitrage signals right now.</td></tr>";
+          </tr>`;
+        }).join("") : "<tr><td colspan='6' style='color:var(--muted)'>No matching multi-outcome arbitrage signals right now.</td></tr>";
       } else if (state.tab === "spreads") {
         head.innerHTML = "<tr><th>Market</th><th class='num'>Yes</th><th class='num'>Bid / Ask</th><th class='num'>Spread</th><th class='num'>24h Vol</th><th class='num'>Liquidity</th></tr>";
         const rows = state.spreads.filter(r => !q || r.question.toLowerCase().includes(q)).slice(0, 30);
