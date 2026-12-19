@@ -1,5 +1,8 @@
 # poly-edge — Polymarket Arbitrage, Spread & CLOB Imbalance Scanner (CLI + MCP)
 
+
+> **Live Telegram Bot (0-KYC instant alerts & CryptoBot USDT/TON Pro checkout):** [@Mageckindel_bot](https://t.me/Mageckindel_bot)
+
 Zero-dependency Python CLI, **stdio MCP server**, Agent Skill (`SKILL.md`), and **100% client-side Live Browser Dashboard** for scanning **Polymarket** prediction markets in real time.
 
 - **Live Browser Dashboard (no login, no backend):** https://bgdnkor.github.io/poly-edge/
