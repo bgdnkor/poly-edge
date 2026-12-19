@@ -553,6 +553,83 @@ def fetch_whale_trades(user_address: str, limit: int = 8) -> list[dict[str, Any]
     return out
 
 
+def fetch_smart_money_signals(
+    top_whales: int = 10,
+    trades_per_whale: int = 8,
+    min_notional: float = 1500.0,
+    limit: int = 10,
+) -> list[dict[str, Any]]:
+    """Aggregate high-conviction BUY signals across top weekly PnL Polymarket whales."""
+    whales = fetch_top_whales(period="WEEK", order_by="PNL", limit=max(3, min(int(top_whales), 15)))
+    if not whales:
+        return []
+
+    def _pull(w: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        try:
+            return w, fetch_whale_trades(w["address"], limit=trades_per_whale)
+        except Exception:
+            return w, []
+
+    buckets: dict[tuple[str, str], dict[str, Any]] = {}
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        for whale, trades in pool.map(_pull, whales):
+            for t in trades:
+                if t.get("side") != "BUY":
+                    continue
+                notional = _to_float(t.get("notional_usdc"))
+                if notional < 250.0:
+                    continue
+                title = str(t.get("title") or "Unknown").strip()
+                outcome = str(t.get("outcome") or "YES").strip()
+                key = (title, outcome)
+                b = buckets.setdefault(
+                    key,
+                    {
+                        "title": title,
+                        "outcome": outcome,
+                        "event_slug": str(t.get("event_slug") or ""),
+                        "total_usdc": 0.0,
+                        "weighted_price": 0.0,
+                        "whales": set(),
+                        "whale_names": [],
+                        "latest_ts": 0,
+                    },
+                )
+                b["total_usdc"] += notional
+                b["weighted_price"] += notional * _to_float(t.get("price"))
+                addr = whale["address"]
+                if addr not in b["whales"]:
+                    b["whales"].add(addr)
+                    b["whale_names"].append(whale["name"])
+                ts = int(t.get("timestamp") or 0)
+                if ts > b["latest_ts"]:
+                    b["latest_ts"] = ts
+
+    signals: list[dict[str, Any]] = []
+    for b in buckets.values():
+        w_cnt = len(b["whales"])
+        total = round(b["total_usdc"], 2)
+        if w_cnt < 2 and total < float(min_notional):
+            continue
+        avg_p = round(b["weighted_price"] / max(b["total_usdc"], 1e-9), 4)
+        slug = b["event_slug"]
+        signals.append(
+            {
+                "title": b["title"],
+                "outcome": b["outcome"],
+                "whale_count": w_cnt,
+                "whale_names": b["whale_names"][:3],
+                "total_usdc": total,
+                "avg_price": avg_p,
+                "latest_ts": b["latest_ts"],
+                "url": f"https://polymarket.com/event/{slug}" if slug else "https://polymarket.com",
+            }
+        )
+
+    signals.sort(key=lambda s: (s["whale_count"], s["total_usdc"]), reverse=True)
+    return signals[: max(1, min(int(limit), 20))]
+
+
 # ---------------------------------------------------------------------------
 # Minimal Zero-Dependency Stdio MCP Server (JSON-RPC 2.0)
 # ---------------------------------------------------------------------------
