@@ -11,9 +11,10 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 GAMMA_BASE = "https://gamma-api.polymarket.com"
 CLOB_BASE = "https://clob.polymarket.com"
@@ -63,6 +64,235 @@ def fetch_orderbook(token_id: str) -> dict[str, Any]:
     tid = urllib.parse.quote(token_id.strip(), safe="")
     data = _http_get_json(f"{CLOB_BASE}/book?token_id={tid}")
     return data if isinstance(data, dict) else {}
+
+
+def fetch_event_by_slug(slug: str) -> dict[str, Any] | None:
+    s = urllib.parse.quote(slug.strip(), safe="")
+    data = _http_get_json(f"{GAMMA_BASE}/events?slug={s}")
+    if isinstance(data, list) and data:
+        return data[0]
+    return None
+
+
+def simulate_leg_fill(levels: list[tuple[float, float]], target_shares: float) -> dict[str, Any]:
+    """Walk sorted orderbook levels [(price, size_shares), ...] to fill target_shares."""
+    if target_shares <= 0:
+        return {"filled_shares": 0.0, "total_usdc": 0.0, "vwap": 0.0, "exhausted": False, "levels_used": 0}
+    remaining = float(target_shares)
+    total_usdc = 0.0
+    levels_used = 0
+    for price, size in levels:
+        if price <= 0 or size <= 0:
+            continue
+        take = min(remaining, size)
+        total_usdc += take * price
+        remaining -= take
+        levels_used += 1
+        if remaining <= 1e-9:
+            remaining = 0.0
+            break
+    filled = float(target_shares) - remaining
+    vwap = (total_usdc / filled) if filled > 0 else 0.0
+    return {
+        "filled_shares": round(filled, 4),
+        "total_usdc": round(total_usdc, 4),
+        "vwap": round(vwap, 6),
+        "exhausted": remaining > 1e-6,
+        "levels_used": levels_used,
+    }
+
+
+def verify_negrisk_execution(
+    event: dict[str, Any],
+    sizes: tuple[int, ...] = (100, 500, 1000),
+    books_by_token: dict[str, dict[str, Any]] | None = None,
+    max_workers: int = 8,
+) -> dict[str, Any]:
+    """Verify real CLOB orderbook executability for a negRisk multi-outcome basket.
+
+    For BUY_ALL_YES (underpriced basket): walks `asks` on every active YES leg (payout = $1.00/share).
+    For SELL_ALL_YES (overround mint-and-sell): walks `bids` on every active YES leg (mint cost = $1.00/share).
+    """
+    raw_markets = event.get("markets") or []
+    active_legs = [m for m in raw_markets if m.get("active") and not m.get("closed")]
+    legs_meta: list[dict[str, Any]] = []
+    for m in active_legs:
+        prices = _parse_json_list(m.get("outcomePrices"))
+        tokens = _parse_json_list(m.get("clobTokenIds"))
+        if not prices or not tokens:
+            continue
+        legs_meta.append(
+            {
+                "question": m.get("groupItemTitle") or m.get("question") or "",
+                "yes_price": _to_float(prices[0]),
+                "token_id": str(tokens[0]),
+            }
+        )
+
+    if len(legs_meta) < 2:
+        raise ValueError("Event has fewer than 2 active legs with CLOB token IDs")
+
+    books: dict[str, dict[str, Any]] = {}
+    if books_by_token is not None:
+        books = books_by_token
+    else:
+        tids = [leg["token_id"] for leg in legs_meta]
+        with ThreadPoolExecutor(max_workers=min(max_workers, max(1, len(tids)))) as pool:
+            for tid, bk in zip(tids, pool.map(fetch_orderbook, tids)):
+                books[tid] = bk
+
+    parsed_legs: list[dict[str, Any]] = []
+    mid_sum = 0.0
+    best_ask_sum = 0.0
+    best_bid_sum = 0.0
+    missing_asks = 0
+    missing_bids = 0
+
+    for leg in legs_meta:
+        bk = books.get(leg["token_id"]) or {}
+        asks = sorted(
+            [(_to_float(a.get("price")), _to_float(a.get("size"))) for a in (bk.get("asks") or [])],
+            key=lambda x: x[0],
+        )
+        bids = sorted(
+            [(_to_float(b.get("price")), _to_float(b.get("size"))) for b in (bk.get("bids") or [])],
+            key=lambda x: x[0],
+            reverse=True,
+        )
+        b_ask = asks[0][0] if asks else 0.0
+        b_bid = bids[0][0] if bids else 0.0
+        if b_ask <= 0:
+            missing_asks += 1
+        if b_bid <= 0:
+            missing_bids += 1
+        mid_sum += leg["yes_price"]
+        best_ask_sum += b_ask
+        best_bid_sum += b_bid
+        parsed_legs.append(
+            {
+                "question": leg["question"],
+                "token_id": leg["token_id"],
+                "yes_price": leg["yes_price"],
+                "best_ask": b_ask,
+                "best_bid": b_bid,
+                "asks": asks,
+                "bids": bids,
+                "ask_shares_total": sum(s for _, s in asks),
+                "bid_shares_total": sum(s for _, s in bids),
+            }
+        )
+
+    buy_edge_top = (1.0 - best_ask_sum) * 100.0 if missing_asks == 0 else -100.0
+    sell_edge_top = (best_bid_sum - 1.0) * 100.0 if missing_bids == 0 else -100.0
+
+    if buy_edge_top > 0 and buy_edge_top >= sell_edge_top:
+        direction = "BUY_ALL_YES"
+        side_key = "asks"
+        total_key = "ask_shares_total"
+    elif sell_edge_top > 0:
+        direction = "SELL_ALL_YES"
+        side_key = "bids"
+        total_key = "bid_shares_total"
+    else:
+        direction = "BUY_ALL_YES" if mid_sum < 1.0 else "SELL_ALL_YES"
+        side_key = "asks" if direction == "BUY_ALL_YES" else "bids"
+        total_key = "ask_shares_total" if direction == "BUY_ALL_YES" else "bid_shares_total"
+
+    def _eval_size(sh: float) -> dict[str, Any]:
+        vwap_sum = 0.0
+        exhausted = False
+        bottleneck = ""
+        min_avail = float("inf")
+        for leg in parsed_legs:
+            avail = leg[total_key]
+            if avail < min_avail:
+                min_avail = avail
+                bottleneck = leg["question"]
+            sim = simulate_leg_fill(leg[side_key], sh)
+            if sim["exhausted"] or sim["filled_shares"] <= 0:
+                exhausted = True
+            vwap_sum += sim["vwap"]
+        if direction == "BUY_ALL_YES":
+            net_edge_pct = (1.0 - vwap_sum) * 100.0
+            profit_usdc = (1.0 - vwap_sum) * sh
+        else:
+            net_edge_pct = (vwap_sum - 1.0) * 100.0
+            profit_usdc = (vwap_sum - 1.0) * sh
+        return {
+            "shares": int(sh),
+            "basket_vwap": round(vwap_sum, 4),
+            "net_edge_pct": round(net_edge_pct, 2),
+            "net_profit_usdc": round(profit_usdc, 2) if not exhausted else 0.0,
+            "fillable": (not exhausted) and (net_edge_pct > 0),
+            "exhausted": exhausted,
+            "bottleneck_leg": bottleneck[:48],
+            "bottleneck_shares": round(min_avail, 2) if min_avail != float("inf") else 0.0,
+        }
+
+    size_results = [_eval_size(float(sz)) for sz in sizes]
+
+    # 1) Binary search breakeven shares (where average VWAP still has positive edge)
+    # 2) Golden-section search on [1, breakeven] for true peak profit (marginal cost == $1.00)
+    cap_shares = min((leg[total_key] for leg in parsed_legs), default=0.0)
+    breakeven_shares = 0.0
+    optimal_shares = 0.0
+    max_profit_usdc = 0.0
+    has_top_edge = (buy_edge_top > 0 and direction == "BUY_ALL_YES") or (sell_edge_top > 0 and direction == "SELL_ALL_YES")
+    if has_top_edge and cap_shares >= 1.0:
+        lo, hi = 1.0, min(cap_shares, 250000.0)
+        for _ in range(20):
+            mid_sh = (lo + hi) / 2.0
+            ev_m = _eval_size(mid_sh)
+            if ev_m["fillable"] and ev_m["net_edge_pct"] > 0:
+                breakeven_shares = mid_sh
+                lo = mid_sh
+            else:
+                hi = mid_sh
+        if breakeven_shares >= 1.0:
+            a, b = 1.0, breakeven_shares
+            phi = 0.6180339887498949
+            c = b - phi * (b - a)
+            d = a + phi * (b - a)
+            fc = _eval_size(c)["net_profit_usdc"]
+            fd = _eval_size(d)["net_profit_usdc"]
+            for _ in range(22):
+                if fc < fd:
+                    a = c
+                    c = d
+                    fc = fd
+                    d = a + phi * (b - a)
+                    fd = _eval_size(d)["net_profit_usdc"]
+                else:
+                    b = d
+                    d = c
+                    fd = fc
+                    c = b - phi * (b - a)
+                    fc = _eval_size(c)["net_profit_usdc"]
+            best_sh = (a + b) / 2.0
+            best_ev = _eval_size(best_sh)
+            optimal_shares = best_sh
+            max_profit_usdc = best_ev["net_profit_usdc"]
+
+    mid_edge_pct = (1.0 - mid_sum) * 100.0
+    verdict = "EXECUTABLE" if optimal_shares >= 10.0 and max_profit_usdc >= 1.0 else "PHANTOM_ILLIQUID"
+
+    return {
+        "slug": event.get("slug", ""),
+        "title": event.get("title", ""),
+        "url": f"https://polymarket.com/event/{event.get('slug', '')}",
+        "legs": len(parsed_legs),
+        "direction": direction,
+        "verdict": verdict,
+        "mid_sum": round(mid_sum, 4),
+        "mid_edge_pct": round(mid_edge_pct, 2),
+        "best_ask_sum": round(best_ask_sum, 4) if missing_asks == 0 else None,
+        "best_bid_sum": round(best_bid_sum, 4) if missing_bids == 0 else None,
+        "top_of_book_edge_pct": round(buy_edge_top if direction == "BUY_ALL_YES" else sell_edge_top, 2),
+        "optimal_shares": round(optimal_shares, 1),
+        "breakeven_shares": round(breakeven_shares, 1),
+        "max_profit_usdc": round(max_profit_usdc, 2),
+        "sizes": size_results,
+    }
 
 
 def analyze_negrisk_arb(events: list[dict[str, Any]], min_edge_pct: float = 0.5, min_vol: float = 5000.0) -> list[dict[str, Any]]:
@@ -313,6 +543,23 @@ MCP_TOOLS = [
             "required": ["token_id"],
         },
     },
+    {
+        "name": "poly_verify_execution",
+        "description": "Verify whether a Polymarket negRisk arbitrage event is truly executable on live CLOB orderbooks (VWAP at $100/$500/$1000, bottleneck leg, max fillable profit).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "slug": {"type": "string", "description": "Polymarket event slug (from poly_scan_arbitrage)"},
+                "sizes": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "default": [100, 500, 1000],
+                    "description": "Basket sizes in shares ($1 payout each) to simulate VWAP",
+                },
+            },
+            "required": ["slug"],
+        },
+    },
 ]
 
 
@@ -361,6 +608,16 @@ def handle_mcp_request(req: dict[str, Any]) -> dict[str, Any] | None:
                     raise ValueError("token_id is required")
                 book = fetch_orderbook(tid)
                 res = analyze_orderbook(book, top_n=int(args.get("top_n", 5)))
+            elif name == "poly_verify_execution":
+                slug = str(args.get("slug", "")).strip()
+                if not slug:
+                    raise ValueError("slug is required")
+                ev = fetch_event_by_slug(slug)
+                if not ev:
+                    raise ValueError(f"Event not found: {slug}")
+                raw_sizes = args.get("sizes") or [100, 500, 1000]
+                sz_tuple = tuple(max(1, int(x)) for x in raw_sizes)
+                res = verify_negrisk_execution(ev, sizes=sz_tuple)
             else:
                 return {
                     "jsonrpc": "2.0",
@@ -429,6 +686,11 @@ def main(argv: list[str] | None = None) -> int:
     p_book.add_argument("--top-n", type=int, default=5, help="Orderbook levels for depth calc")
     p_book.add_argument("--json", action="store_true", help="Output JSON")
 
+    p_ver = sub.add_parser("verify", help="Verify real CLOB orderbook execution depth & VWAP for a negRisk event slug")
+    p_ver.add_argument("slug", help="Polymarket event slug (from `poly-edge arb`)")
+    p_ver.add_argument("--sizes", default="100,500,1000", help="Comma-separated basket sizes in shares (default 100,500,1000)")
+    p_ver.add_argument("--json", action="store_true", help="Output JSON")
+
     sub.add_parser("mcp", help="Run as stdio MCP server (Claude Desktop / Cursor / OpenClaw)")
 
     args = parser.parse_args(argv)
@@ -478,6 +740,33 @@ def main(argv: list[str] | None = None) -> int:
                     f"${res['bid_depth_usdc']:,.2f} bid vs ${res['ask_depth_usdc']:,.2f} ask | "
                     f"Imbalance: {res['imbalance']:+.3f} ({res['pressure']})"
                 )
+        elif args.cmd == "verify":
+            ev = fetch_event_by_slug(args.slug)
+            if not ev:
+                print(f"Event not found: {args.slug}", file=sys.stderr)
+                return 1
+            sizes = tuple(max(1, int(x.strip())) for x in args.sizes.split(",") if x.strip())
+            res = verify_negrisk_execution(ev, sizes=sizes or (100, 500, 1000))
+            if args.json:
+                print(json.dumps(res, indent=2))
+            else:
+                print(f"Event: {res['title']} ({res['legs']} legs) | Verdict: {res['verdict']} ({res['direction']})")
+                print(
+                    f"Mid sum: {res['mid_sum']:.4f} ({res['mid_edge_pct']:+.2f}%) | "
+                    f"Top-of-book Ask/Bid sum: {res['best_ask_sum']}/{res['best_bid_sum']} "
+                    f"(real top edge: {res['top_of_book_edge_pct']:+.2f}%)"
+                )
+                print(
+                    f"Optimal fill: {res['optimal_shares']:,.1f} shares (~${res['max_profit_usdc']:,.2f} peak net profit; "
+                    f"breakeven: {res['breakeven_shares']:,.1f} sh)"
+                )
+                print(f"{'SHARES':>8} {'VWAP':>8} {'NET_EDGE':>9} {'PROFIT':>10} {'STATUS':<11} BOTTLENECK")
+                for s in res["sizes"]:
+                    st = "FILLABLE" if s["fillable"] else ("EXHAUSTED" if s["exhausted"] else "NO_EDGE")
+                    print(
+                        f"{s['shares']:8d} {s['basket_vwap']:8.4f} {s['net_edge_pct']:+8.2f}% "
+                        f"${s['net_profit_usdc']:9.2f} {st:<11} {s['bottleneck_leg']} ({s['bottleneck_shares']:.0f} sh)"
+                    )
     except urllib.error.URLError as exc:
         print(f"Network error contacting Polymarket API: {exc}", file=sys.stderr)
         return 1
