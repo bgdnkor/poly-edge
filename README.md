@@ -1,0 +1,65 @@
+# poly-edge — Polymarket Arbitrage, Spread & CLOB Imbalance Scanner (CLI + MCP)
+
+Zero-dependency Python CLI, **stdio MCP server**, Agent Skill (`SKILL.md`), and **100% client-side Live Browser Dashboard** for scanning **Polymarket** prediction markets in real time.
+
+- **Live Browser Dashboard (no login, no backend):** https://bgdnkor.github.io/poly-edge/
+- **Zero dependencies:** Python 3.10+ standard library only (`0` pip installs, `0` API keys, `0` KYC).
+- **MCP-ready:** Plugs directly into Claude Desktop, Cursor, Windsurf, or OpenClaw via `python3 poly_edge.py mcp`.
+
+## Features
+
+1. **Multi-Outcome (`negRisk`) Arbitrage Scanner (`arb`)** — Scans mutually exclusive multi-outcome events where `sum(Yes)` deviates from `$1.00` (detects underpriced baskets `sum < 1.00` and overround `sum > 1.00`).
+2. **Wide-Spread Market-Making Scanner (`spreads`)** — Finds active, liquid markets with wide bid-ask spreads (`>= 2¢`) for limit-order strategies.
+3. **Live Market Scanner (`scan`)** — Ranks active Polymarket markets by 24h volume with keyword search, 24h price change, spread, and CLOB token IDs.
+4. **CLOB Orderbook Imbalance (`book`)** — Fetches live bids/asks from `clob.polymarket.com`, computes top-N USD depth and buy/sell pressure imbalance.
+
+## Quick Start
+
+```bash
+git clone https://github.com/bgdnkor/poly-edge.git
+cd poly-edge
+
+# Scan multi-outcome arbitrage signals
+python3 poly_edge.py arb --min-edge 0.5 --min-vol 5000
+
+# Scan wide spreads on liquid markets
+python3 poly_edge.py spreads --min-spread 0.02 --min-vol 10000
+
+# Search top active markets
+python3 poly_edge.py scan --search "Bitcoin" --limit 10
+
+# Inspect live CLOB orderbook imbalance
+python3 poly_edge.py book <YES_TOKEN_ID>
+```
+
+## MCP Server Configuration (Claude Desktop / Cursor)
+
+```json
+{
+  "mcpServers": {
+    "poly-edge": {
+      "command": "python3",
+      "args": ["/path/to/poly-edge/poly_edge.py", "mcp"]
+    }
+  }
+}
+```
+
+### Available MCP Tools
+- `poly_scan_markets` — Top active markets by 24h volume with optional keyword search
+- `poly_scan_arbitrage` — Mutually exclusive `negRisk` events where `sum(Yes) != 1.00`
+- `poly_scan_spreads` — High-volume markets with wide bid-ask spreads
+- `poly_orderbook` — Live CLOB bid/ask depth and buy/sell pressure imbalance
+
+## Pro Automation Pack ($29 USDC — Base / Solana, No KYC)
+
+Need 24/7 automated alerts and execution-ready tooling? The **Poly-Edge Pro Automation Pack** includes:
+- `arb_alert_daemon.py` — 24/7 polling daemon with Discord/Telegram/Slack webhook alerts & cooldown deduplication
+- `clob_imbalance_scanner.py` — Multi-market CLOB orderbook imbalance & USDC slippage simulator
+- `snapshot_recorder.py` — SQLite/CSV historical odds & spread recorder for backtesting
+
+Instant self-custody unlock on Base or Solana USDC via the live dashboard: https://bgdnkor.github.io/poly-edge/#pro
+
+## License
+
+MIT
