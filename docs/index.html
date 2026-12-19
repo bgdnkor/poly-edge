@@ -137,6 +137,7 @@
     <div class="controls">
       <div class="tabs">
         <button class="tab active" data-tab="arb" type="button">Multi-Outcome Arbitrage</button>
+        <button class="tab" data-tab="whales" type="button">🐋 Live Whales (PnL)</button>
         <button class="tab" data-tab="spreads" type="button">Wide Spreads (MM)</button>
         <button class="tab" data-tab="top" type="button">Top 24h Volume</button>
       </div>
@@ -196,7 +197,8 @@
       try { window.Telegram.WebApp.ready(); window.Telegram.WebApp.expand(); } catch {}
     }
     const GAMMA_URL = "https://gamma-api.polymarket.com/events?active=true&closed=false&limit=25&order=volume24hr&ascending=false";
-    let state = { tab: "arb", query: "", arb: [], spreads: [], top: [] };
+    const WHALES_URL = "https://data-api.polymarket.com/v2/leaderboard?timePeriod=WEEK&orderBy=PNL&limit=15";
+    let state = { tab: "arb", query: "", arb: [], spreads: [], top: [], whales: [], whalesLoaded: false };
 
     function parseList(v) {
       if (Array.isArray(v)) return v;
@@ -360,7 +362,31 @@
             } else if (r.verify.executable) {
               clobCell = `<span class="badge badge-green">EXECUTABLE (${r.verify.topEdge >= 0 ? '+' : ''}${r.verify.topEdge.toFixed(2)}% top)</span>` +
                 `<div class="verify-detail">100 sh: +$${r.verify.r100.profit.toFixed(2)} (${r.verify.r100.edge.toFixed(2)}%) &middot; 1k sh: ${r.verify.r1000.ok ? '+$' + r.verify.r1000.profit.toFixed(2) : 'thin'}</div>`;
-            } else {
+            } else if (state.tab === "whales") {
+        head.innerHTML = "<tr><th class='num'>#</th><th>Trader</th><th class='num'>Weekly PnL</th><th class='num'>Weekly Vol</th><th>Recent Trades (Live)</th></tr>";
+        const rows = state.whales.filter(r => !q || (r.name || "").toLowerCase().includes(q) || (r.address || "").toLowerCase().includes(q));
+        body.innerHTML = rows.length ? rows.map(r => {
+          let trCell = `<button class="btn btn-sm" type="button" onclick="loadWhaleTrades('${esc(r.address)}')">Recent Trades</button>`;
+          if (r.tradesLoading) {
+            trCell = `<span class="badge badge-blue">Loading trades...</span>`;
+          } else if (r.tradesErr) {
+            trCell = `<span class="badge badge-red">Error</span>`;
+          } else if (Array.isArray(r.trades)) {
+            trCell = r.trades.length
+              ? r.trades.map(t => `<div class="verify-detail"><b>${esc(t.side)} ${fmtUsd(t.notional)}</b> (${esc(t.outcome)} @ ${num(t.price).toFixed(2)}) &middot; ${esc(t.title).slice(0, 42)}</div>`).join("")
+              : `<span class="verify-detail">No recent trades</span>`;
+          }
+          const profileUrl = "https://polymarket.com/profile/" + encodeURIComponent(r.address);
+          return `
+          <tr>
+            <td class="num">${r.rank}</td>
+            <td><a class="market-link" href="${profileUrl}" target="_blank" rel="noopener">${esc(r.name)}</a><div class="verify-detail"><code>${esc(r.address.slice(0, 10))}...${esc(r.address.slice(-6))}</code></div></td>
+            <td class="num" style="color:var(--green)">+${fmtUsd(r.pnl)}</td>
+            <td class="num">${fmtUsd(r.volume)}</td>
+            <td>${trCell}</td>
+          </tr>`;
+        }).join("") : `<tr><td colspan='5' style='color:var(--muted)'>${state.whalesLoaded ? "No matching whales." : "Loading weekly whale leaderboard..."}</td></tr>`;
+      } else {
               clobCell = `<span class="badge badge-red">PHANTOM (spread/depth)</span>` +
                 `<div class="verify-detail">Top-of-book edge: ${r.verify.topEdge > -99 ? r.verify.topEdge.toFixed(2) + '%' : 'empty side'}</div>`;
             }
@@ -387,6 +413,30 @@
             <td class="num">${fmtUsd(r.vol24)}</td>
             <td class="num">${fmtUsd(r.liq)}</td>
           </tr>`).join("") : "<tr><td colspan='6' style='color:var(--muted)'>No matching wide-spread markets right now.</td></tr>";
+      } else if (state.tab === "whales") {
+        head.innerHTML = "<tr><th class='num'>#</th><th>Trader</th><th class='num'>Weekly PnL</th><th class='num'>Weekly Vol</th><th>Recent Trades (Live)</th></tr>";
+        const rows = state.whales.filter(r => !q || (r.name || "").toLowerCase().includes(q) || (r.address || "").toLowerCase().includes(q));
+        body.innerHTML = rows.length ? rows.map(r => {
+          let trCell = `<button class="btn btn-sm" type="button" onclick="loadWhaleTrades('${esc(r.address)}')">Recent Trades</button>`;
+          if (r.tradesLoading) {
+            trCell = `<span class="badge badge-blue">Loading trades...</span>`;
+          } else if (r.tradesErr) {
+            trCell = `<span class="badge badge-red">Error</span>`;
+          } else if (Array.isArray(r.trades)) {
+            trCell = r.trades.length
+              ? r.trades.map(t => `<div class="verify-detail"><b>${esc(t.side)} ${fmtUsd(t.notional)}</b> (${esc(t.outcome)} @ ${num(t.price).toFixed(2)}) &middot; ${esc(t.title).slice(0, 42)}</div>`).join("")
+              : `<span class="verify-detail">No recent trades</span>`;
+          }
+          const profileUrl = "https://polymarket.com/profile/" + encodeURIComponent(r.address);
+          return `
+          <tr>
+            <td class="num">${r.rank}</td>
+            <td><a class="market-link" href="${profileUrl}" target="_blank" rel="noopener">${esc(r.name)}</a><div class="verify-detail"><code>${esc(r.address.slice(0, 10))}...${esc(r.address.slice(-6))}</code></div></td>
+            <td class="num" style="color:var(--green)">+${fmtUsd(r.pnl)}</td>
+            <td class="num">${fmtUsd(r.volume)}</td>
+            <td>${trCell}</td>
+          </tr>`;
+        }).join("") : `<tr><td colspan='5' style='color:var(--muted)'>${state.whalesLoaded ? "No matching whales." : "Loading weekly whale leaderboard..."}</td></tr>`;
       } else {
         head.innerHTML = "<tr><th>Market</th><th class='num'>Yes</th><th class='num'>Spread</th><th class='num'>24h Vol</th><th class='num'>Liquidity</th></tr>";
         const rows = state.top.filter(r => !q || r.question.toLowerCase().includes(q));
@@ -398,6 +448,54 @@
             <td class="num">${fmtUsd(r.vol24)}</td>
             <td class="num">${fmtUsd(r.liq)}</td>
           </tr>`).join("") : "<tr><td colspan='5' style='color:var(--muted)'>No matching markets.</td></tr>";
+      }
+    }
+
+    async function loadWhales() {
+      if (state.whalesLoaded) return;
+      try {
+        const res = await fetch(WHALES_URL);
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const json = await res.json();
+        const items = Array.isArray(json.data) ? json.data : [];
+        state.whales = items.map((r, i) => ({
+          rank: r.rank || i + 1,
+          address: String(r.user_id || ""),
+          name: String(r.user_name || String(r.user_id || "").slice(0, 10)),
+          pnl: num(r.pnl),
+          volume: num(r.volume),
+          trades: null,
+          tradesLoading: false,
+          tradesErr: false
+        })).filter(r => r.address);
+        state.whalesLoaded = true;
+        if (state.tab === "whales") render();
+      } catch {}
+    }
+
+    async function loadWhaleTrades(addr) {
+      const w = state.whales.find(x => x.address === addr);
+      if (!w) return;
+      w.tradesLoading = true;
+      w.tradesErr = false;
+      render();
+      try {
+        const res = await fetch("https://data-api.polymarket.com/v2/trades?user=" + encodeURIComponent(addr) + "&limit=4");
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const json = await res.json();
+        const items = Array.isArray(json.data) ? json.data : [];
+        w.trades = items.map(t => ({
+          side: String(t.side || "BUY").toUpperCase(),
+          outcome: String(t.outcome || ""),
+          price: num(t.price),
+          notional: num(t.size) * num(t.price),
+          title: String(t.title || t.slug || "")
+        }));
+      } catch {
+        w.tradesErr = true;
+      } finally {
+        w.tradesLoading = false;
+        render();
       }
     }
 
@@ -431,6 +529,7 @@
         document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
         btn.classList.add("active");
         state.tab = btn.dataset.tab;
+        if (state.tab === "whales" && !state.whalesLoaded) loadWhales();
         render();
       });
     });
@@ -441,6 +540,7 @@
     document.getElementById("refreshBtn").addEventListener("click", loadLive);
 
     loadLive();
+    loadWhales();
     loadStoreEndpoint();
   </script>
 </body>
