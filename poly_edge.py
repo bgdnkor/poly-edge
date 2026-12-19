@@ -20,13 +20,29 @@ __version__ = "1.2.0"
 GAMMA_BASE = "https://gamma-api.polymarket.com"
 CLOB_BASE = "https://clob.polymarket.com"
 DATA_API_BASE = "https://data-api.polymarket.com/v2"
+HYPERLIQUID_INFO_URL = "https://api.hyperliquid.xyz/info"
 USER_AGENT = f"poly-edge/{__version__}"
 _EVM_ADDR_RE = re.compile(r"^0x[0-9a-fA-F]{40}$")
 
 
 def _http_get_json(url: str, timeout: int = 15) -> Any:
+    if not url.startswith("https://"):
+        raise ValueError("Only https:// URLs are allowed")
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310 - HTTPS Polymarket API only
+    with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310 - HTTPS API only
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _http_post_json(url: str, payload: dict[str, Any], timeout: int = 15) -> Any:
+    if not url.startswith("https://"):
+        raise ValueError("Only https:// URLs are allowed")
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={"User-Agent": USER_AGENT, "Accept": "application/json", "Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310 - HTTPS API only
         return json.loads(resp.read().decode("utf-8"))
 
 
@@ -722,7 +738,52 @@ MCP_TOOLS = [
             "required": ["address"],
         },
     },
+    {
+        "name": "poly_hyperliquid_funding",
+        "description": "Scan live Hyperliquid perpetuals for extreme funding-rate arbitrage (annualized APR, OI, volume).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "min_oi_usd": {"type": "number", "default": 100000.0, "description": "Minimum open interest in USD"},
+                "limit": {"type": "integer", "default": 15, "minimum": 1, "maximum": 50},
+            },
+        },
+    },
 ]
+
+
+def fetch_hyperliquid_funding(min_oi_usd: float = 100000.0, limit: int = 15) -> list[dict[str, Any]]:
+    """Fetch and rank live Hyperliquid perp funding-rate arbitrage opportunities."""
+    raw = _http_post_json(HYPERLIQUID_INFO_URL, {"type": "metaAndAssetCtxs"})
+    if not isinstance(raw, list) or len(raw) < 2:
+        return []
+    universe = raw[0].get("universe", []) if isinstance(raw[0], dict) else []
+    ctxs = raw[1] if isinstance(raw[1], list) else []
+    rows: list[dict[str, Any]] = []
+    for meta, ctx in zip(universe, ctxs):
+        if meta.get("isDelisted"):
+            continue
+        mark_px = _to_float(ctx.get("markPx"))
+        oi_coins = _to_float(ctx.get("openInterest"))
+        oi_usd = oi_coins * mark_px
+        if oi_usd < min_oi_usd:
+            continue
+        funding_hr = _to_float(ctx.get("funding"))
+        apr_pct = funding_hr * 24.0 * 365.0 * 100.0
+        rows.append(
+            {
+                "coin": str(meta.get("name", "")),
+                "funding_hr_pct": round(funding_hr * 100.0, 4),
+                "apr_pct": round(apr_pct, 2),
+                "abs_apr_pct": round(abs(apr_pct), 2),
+                "oi_usd": round(oi_usd, 2),
+                "mark_px": mark_px,
+                "volume_24h": round(_to_float(ctx.get("dayNtlVlm")), 2),
+                "direction": "LONG_PAYS_SHORT" if funding_hr >= 0 else "SHORT_PAYS_LONG",
+            }
+        )
+    rows.sort(key=lambda x: x["abs_apr_pct"], reverse=True)
+    return rows[: max(1, limit)]
 
 
 def handle_mcp_request(req: dict[str, Any]) -> dict[str, Any] | None:
@@ -790,6 +851,11 @@ def handle_mcp_request(req: dict[str, Any]) -> dict[str, Any] | None:
                 res = fetch_whale_trades(
                     user_address=str(args.get("address", "")),
                     limit=int(args.get("limit", 8)),
+                )
+            elif name == "poly_hyperliquid_funding":
+                res = fetch_hyperliquid_funding(
+                    min_oi_usd=float(args.get("min_oi_usd", 100000.0)),
+                    limit=int(args.get("limit", 15)),
                 )
             else:
                 return {
@@ -874,6 +940,11 @@ def main(argv: list[str] | None = None) -> int:
     p_whale.add_argument("address", help="Wallet address (0x...)")
     p_whale.add_argument("--limit", type=int, default=8)
     p_whale.add_argument("--json", action="store_true", help="Output JSON")
+
+    p_hl = sub.add_parser("hl", help="Scan live Hyperliquid perpetuals for extreme funding-rate arbitrage")
+    p_hl.add_argument("--min-oi", type=float, default=100000.0, help="Minimum open interest in USD")
+    p_hl.add_argument("--limit", type=int, default=15, help="Max results")
+    p_hl.add_argument("--json", action="store_true", help="Output JSON")
 
     sub.add_parser("mcp", help="Run as stdio MCP server (Claude Desktop / Cursor / OpenClaw)")
 
@@ -967,6 +1038,14 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{'SIDE':<4} {'NOTIONAL':>10} {'PRICE':>6} {'OUTCOME':<10}  MARKET")
                 for r in rows:
                     print(f"{r['side']:<4} ${r['notional_usdc']:9,.2f} {r['price']:6.3f} {r['outcome'][:10]:<10}  {r['title'][:54]}")
+        elif args.cmd == "hl":
+            rows = fetch_hyperliquid_funding(min_oi_usd=args.min_oi, limit=args.limit)
+            if args.json:
+                print(json.dumps(rows, indent=2))
+            else:
+                print(f"{'COIN':<8} {'HR%':>8} {'APR%':>10} {'OI_USD':>14} {'DIRECTION':<16}")
+                for r in rows:
+                    print(f"{r['coin']:<8} {r['funding_hr_pct']:+7.4f}% {r['apr_pct']:+9.1f}% ${r['oi_usd']:13,.0f} {r['direction']:<16}")
     except (urllib.error.URLError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
