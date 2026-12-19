@@ -6,6 +6,7 @@
   <title>poly-edge — Live Polymarket Arbitrage &amp; Spread Scanner</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📊</text></svg>" />
   <meta name="description" content="100% client-side live Polymarket multi-outcome negRisk arbitrage, wide bid-ask spread, and CLOB scanner. Zero API keys, zero KYC." />
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
     :root {
       --bg: #0b0f17;
@@ -120,8 +121,9 @@
       </div>
       <div class="actions">
         <button class="btn" id="refreshBtn" type="button">Refresh Live Feed</button>
+        <a class="btn btn-primary" href="https://t.me/Mageckindel_bot?start=arb" target="_blank" rel="noopener">🤖 Telegram Alerts Bot</a>
         <a class="btn" href="https://github.com/bgdnkor/poly-edge" target="_blank" rel="noopener">GitHub CLI &amp; MCP</a>
-        <a class="btn btn-primary" href="#pro">Pro Pack ($29 USDC)</a>
+        <a class="btn" href="#pro">Pro Pack</a>
       </div>
     </header>
 
@@ -170,10 +172,13 @@
         </ul>
       </div>
       <div class="pro-box">
-        <div class="price">$29 USDC <small>$49</small></div>
-        <p style="font-size:0.82rem;color:var(--muted);margin:6px 0 14px;">Base Mainnet or Solana USDC &middot; Instant ZIP Download</p>
-        <a class="btn btn-primary" id="storeLink" href="https://github.com/bgdnkor/poly-edge#pro-automation-pack-29-usdc--base--solana-no-kyc" target="_blank" rel="noopener" style="width:100%;justify-content:center;">
-          Unlock Instant Download
+        <div class="price">$19 USDT/TON <small>$49</small></div>
+        <p style="font-size:0.82rem;color:var(--muted);margin:6px 0 14px;">Instant CryptoBot Checkout (or $5 / 7d Live Alerts Pass)</p>
+        <a class="btn btn-primary" href="https://t.me/Mageckindel_bot?start=shop" target="_blank" rel="noopener" style="width:100%;justify-content:center;margin-bottom:8px;">
+          🤖 Instant Buy in @Mageckindel_bot
+        </a>
+        <a class="btn" id="storeLink" href="https://github.com/bgdnkor/poly-edge#pro-automation-pack-29-usdc--base--solana-no-kyc" target="_blank" rel="noopener" style="width:100%;justify-content:center;">
+          Base / Solana USDC Web Checkout
         </a>
         <p style="font-size:0.74rem;color:var(--muted);margin:10px 0 0;word-break:break-all;">
           Base USDC: <code>0x07cc7213584460407466aC7c3Fe2B00022d8Ab63</code>
@@ -187,6 +192,9 @@
   </div>
 
   <script>
+    if (window.Telegram && window.Telegram.WebApp) {
+      try { window.Telegram.WebApp.ready(); window.Telegram.WebApp.expand(); } catch {}
+    }
     const GAMMA_URL = "https://gamma-api.polymarket.com/events?active=true&closed=false&limit=25&order=volume24hr&ascending=false";
     let state = { tab: "arb", query: "", arb: [], spreads: [], top: [] };
 
