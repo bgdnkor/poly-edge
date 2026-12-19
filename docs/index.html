@@ -363,18 +363,22 @@
               clobCell = `<span class="badge badge-green">EXECUTABLE (${r.verify.topEdge >= 0 ? '+' : ''}${r.verify.topEdge.toFixed(2)}% top)</span>` +
                 `<div class="verify-detail">100 sh: +$${r.verify.r100.profit.toFixed(2)} (${r.verify.r100.edge.toFixed(2)}%) &middot; 1k sh: ${r.verify.r1000.ok ? '+$' + r.verify.r1000.profit.toFixed(2) : 'thin'}</div>`;
             } else if (state.tab === "whales") {
-        head.innerHTML = "<tr><th class='num'>#</th><th>Trader</th><th class='num'>Weekly PnL</th><th class='num'>Weekly Vol</th><th>Recent Trades (Live)</th></tr>";
+        head.innerHTML = "<tr><th class='num'>#</th><th>Trader</th><th class='num'>Weekly PnL</th><th class='num'>Weekly Vol</th><th>Recent Trades &amp; Alerts</th></tr>";
         const rows = state.whales.filter(r => !q || (r.name || "").toLowerCase().includes(q) || (r.address || "").toLowerCase().includes(q));
-        body.innerHTML = rows.length ? rows.map(r => {
-          let trCell = `<button class="btn btn-sm" type="button" onclick="loadWhaleTrades('${esc(r.address)}')">Recent Trades</button>`;
+        let htmlRows = rows.map(r => {
+          const trackUrl = "https://t.me/Mageckindel_bot?start=watch_" + encodeURIComponent(r.address);
+          let trCell = `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">` +
+            `<button class="btn btn-sm" type="button" onclick="loadWhaleTrades('${esc(r.address)}')">Recent Trades</button>` +
+            `<a class="btn btn-sm" href="${trackUrl}" target="_blank" rel="noopener">🔔 Track</a></div>`;
           if (r.tradesLoading) {
             trCell = `<span class="badge badge-blue">Loading trades...</span>`;
           } else if (r.tradesErr) {
             trCell = `<span class="badge badge-red">Error</span>`;
           } else if (Array.isArray(r.trades)) {
-            trCell = r.trades.length
+            trCell = (r.trades.length
               ? r.trades.map(t => `<div class="verify-detail"><b>${esc(t.side)} ${fmtUsd(t.notional)}</b> (${esc(t.outcome)} @ ${num(t.price).toFixed(2)}) &middot; ${esc(t.title).slice(0, 42)}</div>`).join("")
-              : `<span class="verify-detail">No recent trades</span>`;
+              : `<span class="verify-detail">No recent trades</span>`) +
+              `<div style="margin-top:4px"><a class="btn btn-sm" href="${trackUrl}" target="_blank" rel="noopener">🔔 Copy-Trade Alerts</a></div>`;
           }
           const profileUrl = "https://polymarket.com/profile/" + encodeURIComponent(r.address);
           return `
@@ -385,7 +389,13 @@
             <td class="num">${fmtUsd(r.volume)}</td>
             <td>${trCell}</td>
           </tr>`;
-        }).join("") : `<tr><td colspan='5' style='color:var(--muted)'>${state.whalesLoaded ? "No matching whales." : "Loading weekly whale leaderboard..."}</td></tr>`;
+        }).join("");
+        const rawQ = document.getElementById("searchInput").value.trim();
+        if (!rows.length && /^0x[a-fA-F0-9]{10,}$/.test(rawQ)) {
+          const trackCustom = "https://t.me/Mageckindel_bot?start=watch_" + encodeURIComponent(rawQ);
+          htmlRows = `<tr><td class="num">—</td><td><code>${esc(rawQ.slice(0, 14))}...</code><div class="verify-detail">Custom wallet</div></td><td class="num">—</td><td class="num">—</td><td><a class="btn btn-sm" href="${trackCustom}" target="_blank" rel="noopener">🔔 Track in @Mageckindel_bot</a></td></tr>`;
+        }
+        body.innerHTML = htmlRows || `<tr><td colspan='5' style='color:var(--muted)'>${state.whalesLoaded ? "No matching whales. Paste any 0x address above to track it." : "Loading weekly whale leaderboard..."}</td></tr>`;
       } else {
               clobCell = `<span class="badge badge-red">PHANTOM (spread/depth)</span>` +
                 `<div class="verify-detail">Top-of-book edge: ${r.verify.topEdge > -99 ? r.verify.topEdge.toFixed(2) + '%' : 'empty side'}</div>`;
