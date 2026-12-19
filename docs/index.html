@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>poly-edge — Live Polymarket Arbitrage &amp; Spread Scanner</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📊</text></svg>" />
+  <meta name="description" content="100% client-side live Polymarket multi-outcome negRisk arbitrage, wide bid-ask spread, and CLOB scanner. Zero API keys, zero KYC." />
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #121826;
+      --border: #1f2a40;
+      --text: #e6edf7;
+      --muted: #8b9bb4;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .wrap { max-width: 1180px; margin: 0 auto; padding: 24px 16px 64px; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 16px; border-bottom: 1px solid var(--border); padding-bottom: 18px; margin-bottom: 20px;
+    }
+    .brand h1 { margin: 0; font-size: 1.5rem; letter-spacing: -0.02em; }
+    .brand p { margin: 4px 0 0; color: var(--muted); font-size: 0.92rem; }
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 9px 14px; border-radius: 8px; font-size: 0.88rem; font-weight: 600;
+      border: 1px solid var(--border); background: var(--panel); color: var(--text);
+      text-decoration: none; cursor: pointer;
+    }
+    .btn:hover { border-color: var(--accent); }
+    .btn-primary { background: var(--accent); color: #04111d; border-color: var(--accent); }
+    .btn-primary:hover { filter: brightness(1.08); }
+    .kpis {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 12px; margin-bottom: 20px;
+    }
+    .kpi {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+      padding: 14px 16px;
+    }
+    .kpi .label { font-size: 0.78rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi .val { font-size: 1.45rem; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .controls {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+      justify-content: space-between; margin-bottom: 14px;
+    }
+    .tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+    .tab {
+      padding: 8px 14px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--panel); color: var(--muted); font-weight: 600; font-size: 0.88rem; cursor: pointer;
+    }
+    .tab.active { background: #17253d; color: var(--accent); border-color: var(--accent); }
+    input[type="search"] {
+      background: var(--panel); border: 1px solid var(--border); color: var(--text);
+      padding: 8px 12px; border-radius: 8px; min-width: 220px; font-size: 0.9rem;
+    }
+    .table-wrap {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+      overflow-x: auto;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { padding: 11px 12px; text-align: left; border-bottom: 1px solid var(--border); }
+    th { font-size: 0.76rem; text-transform: uppercase; color: var(--muted); letter-spacing: 0.04em; }
+    tr:last-child td { border-bottom: none; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    a.market-link { color: var(--text); text-decoration: none; font-weight: 500; }
+    a.market-link:hover { color: var(--accent); text-decoration: underline; }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 700;
+      white-space: nowrap;
+    }
+    .badge-green { background: rgba(34,197,94,0.16); color: var(--green); }
+    .badge-amber { background: rgba(245,158,11,0.16); color: var(--amber); }
+    .badge-blue { background: rgba(56,189,248,0.16); color: var(--accent); }
+    .status { font-size: 0.85rem; color: var(--muted); margin-bottom: 10px; }
+    .pro-card {
+      margin-top: 28px; background: linear-gradient(135deg, #101c30 0%, #131c2e 100%);
+      border: 1px solid #2b4368; border-radius: 12px; padding: 22px;
+      display: grid; grid-template-columns: 1.5fr 1fr; gap: 20px; align-items: center;
+    }
+    @media (max-width: 760px) { .pro-card { grid-template-columns: 1fr; } }
+    .pro-card h2 { margin: 0 0 8px; font-size: 1.25rem; }
+    .pro-card ul { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 0.92rem; }
+    .pro-box {
+      background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 16px;
+      text-align: center;
+    }
+    .price { font-size: 1.75rem; font-weight: 800; color: var(--green); }
+    .price small { font-size: 0.9rem; color: var(--muted); text-decoration: line-through; margin-left: 6px; }
+    .code-box {
+      margin-top: 22px; background: var(--panel); border: 1px solid var(--border);
+      border-radius: 10px; padding: 14px 16px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.83rem; color: #cbd5e1; overflow-x: auto;
+    }
+    footer { margin-top: 32px; color: var(--muted); font-size: 0.82rem; text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <h1>poly-edge</h1>
+        <p>Live Polymarket Multi-Outcome Arbitrage, Spread &amp; CLOB Scanner &middot; 100% Client-Side</p>
+      </div>
+      <div class="actions">
+        <button class="btn" id="refreshBtn" type="button">Refresh Live Feed</button>
+        <a class="btn" href="https://github.com/bgdnkor/poly-edge" target="_blank" rel="noopener">GitHub CLI &amp; MCP</a>
+        <a class="btn btn-primary" href="#pro">Pro Pack ($29 USDC)</a>
+      </div>
+    </header>
+
+    <div class="kpis">
+      <div class="kpi"><div class="label">Active Events Scanned</div><div class="val" id="kpiEvents">—</div></div>
+      <div class="kpi"><div class="label">negRisk Arb Signals (&ge;0.5%)</div><div class="val" id="kpiArb">—</div></div>
+      <div class="kpi"><div class="label">Max Multi-Outcome Edge</div><div class="val" id="kpiMaxEdge">—</div></div>
+      <div class="kpi"><div class="label">Wide Spread Opps (&ge;2&cent;)</div><div class="val" id="kpiSpreads">—</div></div>
+    </div>
+
+    <div class="controls">
+      <div class="tabs">
+        <button class="tab active" data-tab="arb" type="button">Multi-Outcome Arbitrage</button>
+        <button class="tab" data-tab="spreads" type="button">Wide Spreads (MM)</button>
+        <button class="tab" data-tab="top" type="button">Top 24h Volume</button>
+      </div>
+      <input type="search" id="searchInput" placeholder="Filter markets (e.g. Fed, NBA, Bitcoin)..." aria-label="Filter markets" />
+    </div>
+
+    <div class="status" id="statusLine">Fetching live markets from gamma-api.polymarket.com...</div>
+
+    <div class="table-wrap">
+      <table id="dataTable">
+        <thead id="tableHead"></thead>
+        <tbody id="tableBody"></tbody>
+      </table>
+    </div>
+
+    <div class="code-box">
+      # Run locally as CLI or stdio MCP server (0 dependencies, Python 3.10+)<br />
+      git clone https://github.com/bgdnkor/poly-edge.git &amp;&amp; cd poly-edge<br />
+      python3 poly_edge.py arb --min-edge 0.5 &nbsp;# or: python3 poly_edge.py mcp
+    </div>
+
+    <section class="pro-card" id="pro">
+      <div>
+        <h2>Poly-Edge Pro Automation Pack (v1.0)</h2>
+        <p style="margin:0;color:var(--muted);font-size:0.93rem;">
+          Self-hosted Python automation suite for Polymarket traders &amp; bot builders. Instant delivery on Base or Solana USDC — zero KYC, zero subscriptions.
+        </p>
+        <ul>
+          <li><strong>arb_alert_daemon.py</strong> — 24/7 negRisk &amp; spread watcher with Discord/Telegram/Slack webhooks &amp; cooldown dedupe</li>
+          <li><strong>clob_imbalance_scanner.py</strong> — Multi-market CLOB orderbook imbalance &amp; USDC slippage simulator</li>
+          <li><strong>snapshot_recorder.py</strong> — SQLite + CSV historical odds &amp; spread recorder for backtesting</li>
+        </ul>
+      </div>
+      <div class="pro-box">
+        <div class="price">$29 USDC <small>$49</small></div>
+        <p style="font-size:0.82rem;color:var(--muted);margin:6px 0 14px;">Base Mainnet or Solana USDC &middot; Instant ZIP Download</p>
+        <a class="btn btn-primary" id="storeLink" href="https://github.com/bgdnkor/poly-edge#pro-automation-pack-29-usdc--base--solana-no-kyc" target="_blank" rel="noopener" style="width:100%;justify-content:center;">
+          Unlock Instant Download
+        </a>
+        <p style="font-size:0.74rem;color:var(--muted);margin:10px 0 0;word-break:break-all;">
+          Base USDC: <code>0x07cc7213584460407466aC7c3Fe2B00022d8Ab63</code>
+        </p>
+      </div>
+    </section>
+
+    <footer>
+      Read-only analytics powered by public Polymarket Gamma API. Not financial advice. Open-source MIT CLI &amp; MCP server by bgdnkor.
+    </footer>
+  </div>
+
+  <script>
+    const GAMMA_URL = "https://gamma-api.polymarket.com/events?active=true&closed=false&limit=25&order=volume24hr&ascending=false";
+    let state = { tab: "arb", query: "", arb: [], spreads: [], top: [] };
+
+    function parseList(v) {
+      if (Array.isArray(v)) return v;
+      if (typeof v === "string" && v.trim()) {
+        try { const p = JSON.parse(v); return Array.isArray(p) ? p : []; } catch { return []; }
+      }
+      return [];
+    }
+    function num(v) { const n = Number(v); return Number.isFinite(n) ? n : 0; }
+    function fmtUsd(n) {
+      if (n >= 1e6) return "$" + (n / 1e6).toFixed(2) + "M";
+      if (n >= 1e3) return "$" + (n / 1e3).toFixed(1) + "k";
+      return "$" + n.toFixed(0);
+    }
+    function esc(s) {
+      return String(s || "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    }
+
+    function processEvents(events) {
+      const arb = [], spreads = [], top = [];
+      for (const ev of events) {
+        const slug = ev.slug || "";
+        const url = "https://polymarket.com/event/" + encodeURIComponent(slug);
+        const raw = Array.isArray(ev.markets) ? ev.markets : [];
+        const active = raw.filter(m => m.active && !m.closed);
+
+        if (ev.negRisk && active.length >= 3 && num(ev.volume24hr) >= 5000) {
+          let sumYes = 0, count = 0;
+          for (const m of active) {
+            const p = parseList(m.outcomePrices);
+            if (p.length) { sumYes += num(p[0]); count++; }
+          }
+          if (count >= 3) {
+            const edge = (1 - sumYes) * 100;
+            if (Math.abs(edge) >= 0.5) {
+              arb.push({
+                title: ev.title || slug, url, legs: count, sumYes,
+                edge, absEdge: Math.abs(edge),
+                signal: sumYes < 1 ? "UNDERPRICED" : "OVERROUND",
+                vol24: num(ev.volume24hr), liq: num(ev.liquidity)
+              });
+            }
+          }
+        }
+
+        for (const m of active) {
+          const p = parseList(m.outcomePrices);
+          if (!p.length) continue;
+          const yes = num(p[0]);
+          const bid = num(m.bestBid), ask = num(m.bestAsk);
+          const sprd = num(m.spread) || Math.max(0, ask - bid);
+          const vol24 = num(m.volume24hr);
+          const row = {
+            question: m.question || ev.title || slug, url,
+            yes, bid, ask, sprd, vol24, liq: num(m.liquidity), chg: num(m.oneDayPriceChange)
+          };
+          top.push(row);
+          if (vol24 >= 10000 && yes >= 0.05 && yes <= 0.95 && sprd >= 0.02) spreads.push(row);
+        }
+      }
+      arb.sort((a, b) => b.absEdge - a.absEdge || b.vol24 - a.vol24);
+      spreads.sort((a, b) => b.sprd - a.sprd || b.vol24 - a.vol24);
+      top.sort((a, b) => b.vol24 - a.vol24);
+      state.arb = arb;
+      state.spreads = spreads;
+      state.top = top.slice(0, 40);
+
+      document.getElementById("kpiEvents").textContent = String(events.length);
+      document.getElementById("kpiArb").textContent = String(arb.length);
+      document.getElementById("kpiMaxEdge").textContent = arb.length ? arb[0].absEdge.toFixed(2) + "%" : "0.00%";
+      document.getElementById("kpiSpreads").textContent = String(spreads.length);
+      render();
+    }
+
+    function render() {
+      const q = state.query.trim().toLowerCase();
+      const head = document.getElementById("tableHead");
+      const body = document.getElementById("tableBody");
+      if (state.tab === "arb") {
+        head.innerHTML = "<tr><th>Event</th><th class='num'>Legs</th><th class='num'>Sum(Yes)</th><th class='num'>Edge</th><th>Signal</th><th class='num'>24h Vol</th></tr>";
+        const rows = state.arb.filter(r => !q || r.title.toLowerCase().includes(q));
+        body.innerHTML = rows.length ? rows.map(r => `
+          <tr>
+            <td><a class="market-link" href="${r.url}" target="_blank" rel="noopener">${esc(r.title)}</a></td>
+            <td class="num">${r.legs}</td>
+            <td class="num">$${r.sumYes.toFixed(4)}</td>
+            <td class="num" style="color:${r.edge > 0 ? 'var(--green)' : 'var(--amber)'}">${r.edge > 0 ? '+' : ''}${r.edge.toFixed(2)}%</td>
+            <td><span class="badge ${r.edge > 0 ? 'badge-green' : 'badge-amber'}">${r.signal}</span></td>
+            <td class="num">${fmtUsd(r.vol24)}</td>
+          </tr>`).join("") : "<tr><td colspan='6' style='color:var(--muted)'>No matching multi-outcome arbitrage signals right now.</td></tr>";
+      } else if (state.tab === "spreads") {
+        head.innerHTML = "<tr><th>Market</th><th class='num'>Yes</th><th class='num'>Bid / Ask</th><th class='num'>Spread</th><th class='num'>24h Vol</th><th class='num'>Liquidity</th></tr>";
+        const rows = state.spreads.filter(r => !q || r.question.toLowerCase().includes(q)).slice(0, 30);
+        body.innerHTML = rows.length ? rows.map(r => `
+          <tr>
+            <td><a class="market-link" href="${r.url}" target="_blank" rel="noopener">${esc(r.question)}</a></td>
+            <td class="num">${(r.yes * 100).toFixed(1)}&cent;</td>
+            <td class="num">${(r.bid * 100).toFixed(1)} / ${(r.ask * 100).toFixed(1)}&cent;</td>
+            <td class="num"><span class="badge badge-blue">${(r.sprd * 100).toFixed(1)}&cent;</span></td>
+            <td class="num">${fmtUsd(r.vol24)}</td>
+            <td class="num">${fmtUsd(r.liq)}</td>
+          </tr>`).join("") : "<tr><td colspan='6' style='color:var(--muted)'>No matching wide-spread markets right now.</td></tr>";
+      } else {
+        head.innerHTML = "<tr><th>Market</th><th class='num'>Yes</th><th class='num'>Spread</th><th class='num'>24h Vol</th><th class='num'>Liquidity</th></tr>";
+        const rows = state.top.filter(r => !q || r.question.toLowerCase().includes(q));
+        body.innerHTML = rows.length ? rows.map(r => `
+          <tr>
+            <td><a class="market-link" href="${r.url}" target="_blank" rel="noopener">${esc(r.question)}</a></td>
+            <td class="num">${(r.yes * 100).toFixed(1)}&cent;</td>
+            <td class="num">${(r.sprd * 100).toFixed(1)}&cent;</td>
+            <td class="num">${fmtUsd(r.vol24)}</td>
+            <td class="num">${fmtUsd(r.liq)}</td>
+          </tr>`).join("") : "<tr><td colspan='5' style='color:var(--muted)'>No matching markets.</td></tr>";
+      }
+    }
+
+    async function loadLive() {
+      const status = document.getElementById("statusLine");
+      status.textContent = "Fetching live Polymarket events...";
+      try {
+        const res = await fetch(GAMMA_URL);
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const events = await res.json();
+        processEvents(Array.isArray(events) ? events : []);
+        status.textContent = "Live Polymarket feed updated at " + new Date().toLocaleTimeString() + " (direct browser fetch, 0 proxy).";
+      } catch (err) {
+        status.textContent = "Could not load live feed: " + err.message;
+      }
+    }
+
+    async function loadStoreEndpoint() {
+      try {
+        const res = await fetch("./endpoint.json", { cache: "no-store" });
+        if (!res.ok) return;
+        const d = await res.json();
+        if (d && d.api_base) {
+          document.getElementById("storeLink").href = d.api_base.replace(/\/+$/, "") + "/store?product=poly-edge-pro-v1";
+        }
+      } catch {}
+    }
+
+    document.querySelectorAll(".tab").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        state.tab = btn.dataset.tab;
+        render();
+      });
+    });
+    document.getElementById("searchInput").addEventListener("input", e => {
+      state.query = e.target.value;
+      render();
+    });
+    document.getElementById("refreshBtn").addEventListener("click", loadLive);
+
+    loadLive();
+    loadStoreEndpoint();
+  </script>
+</body>
+</html>
